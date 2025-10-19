@@ -4,6 +4,8 @@ import os
 import time
 import numpy as np
 import threading
+import sys
+import argparse
 
 # Optimize OpenCV for live streaming
 os.environ['OPENCV_FFMPEG_READ_ATTEMPTS'] = '16384'
@@ -227,3 +229,90 @@ while True:
 streamer.release()
 cv2.destroyAllWindows()
 proc.terminate()
+
+if __name__ == "__main__":
+    # Parse command line arguments
+    parser = argparse.ArgumentParser(description='RTMP Stream Viewer')
+    parser.add_argument('--console', action='store_true',
+                       help='Use console mode with OpenCV window instead of GUI')
+    parser.add_argument('--no-gui', action='store_true',
+                       help='Disable GUI mode (same as --console)')
+
+    args = parser.parse_args()
+    use_console = args.console or args.no_gui
+
+    if use_console:
+        # Use console mode with OpenCV window
+        print("Starting RTMP Stream Viewer in console mode...")
+        print("Press 'q' to quit, 'r' for manual reconnect")
+        print("RTMP URL: rtmp://localhost:1936/live")
+
+        while True:
+            ret, frame = streamer.read_frame()
+
+            if ret and frame is not None:
+                # Resize frame to 1/4 size
+                frame = cv2.resize(frame, (960, 540))
+
+                # Add monitoring information
+                fps = streamer.get_fps()
+
+                # Add text overlays
+                cv2.putText(frame, f'Status: Connected', (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+                cv2.putText(frame, f'Frame: {streamer.frame_count}', (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                cv2.putText(frame, f'FPS: {fps:.2f}', (10, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                cv2.putText(frame, f'Time: {time.strftime("%H:%M:%S")}', (10, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+
+                cv2.imshow('RTMP Stream', frame)
+
+            else:
+                # Try to reconnect if not connected
+                if not streamer.is_connected:
+                    if not streamer.reconnect():
+                        # Show waiting message
+                        placeholder = create_placeholder_frame()
+                        cv2.putText(placeholder, f'Status: Reconnecting...', (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 165, 255), 2)
+                        cv2.putText(placeholder, f'Frame: {streamer.frame_count}', (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                        cv2.putText(placeholder, f'FPS: 0.00', (10, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                        cv2.putText(placeholder, f'Time: {time.strftime("%H:%M:%S")}', (10, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                        cv2.imshow('RTMP Stream', placeholder)
+                else:
+                    # Try to flush buffer and reconnect if we have duplicate frames
+                    if streamer.duplicate_frame_count > 5:
+                        print("Attempting to recover from frozen frames")
+                        streamer.flush_buffer()
+                        streamer.reconnect()
+
+                    # Show waiting message when temporarily no frames
+                    placeholder = create_placeholder_frame()
+                    cv2.putText(placeholder, f'Status: Waiting', (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
+                    cv2.putText(placeholder, f'Frame: {streamer.frame_count}', (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                    cv2.putText(placeholder, f'FPS: {streamer.get_fps():.2f}', (10, 90), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                    cv2.putText(placeholder, f'Time: {time.strftime("%H:%M:%S")}', (10, 120), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+                    cv2.imshow('RTMP Stream', placeholder)
+
+            # Check for quit key
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord('q'):
+                break
+            elif key == ord('r'):
+                # Manual reconnect
+                print("Manual reconnection requested")
+                streamer.connect()
+
+    else:
+        # Use GUI mode (default)
+        try:
+            from gui import create_gui_app
+            print("Starting RTMP Stream Viewer in GUI mode...")
+            print("RTMP URL: rtmp://localhost:1936/live")
+
+            app, window = create_gui_app(streamer)
+            sys.exit(app.exec())
+
+        except ImportError as e:
+            print(f"GUI mode not available: {e}")
+            print("Falling back to console mode...")
+            print("Install PyQt6 to enable GUI mode: pip install PyQt6")
+            # Fallback to console mode
+            use_console = True
